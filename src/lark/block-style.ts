@@ -272,9 +272,22 @@ export function fetchBlocks(input: StyleDocInput): DocBlock[] | null {
   return Array.isArray(items) ? (items as DocBlock[]) : null;
 }
 
-/** Issue ONE batch_update with all edits. Returns true on code 0. */
-export function pushBatchUpdate(input: StyleDocInput, edits: ElementEdit[]): boolean {
-  if (edits.length === 0) return true;
+/**
+ * Issue ONE batch_update with all edits.
+ *
+ * Accepts **both** response shapes, because the two live paths differ:
+ *   - `lark-cli api …` wraps everything as `{ ok, identity, data, _notice }` — no top-level `code`;
+ *   - a raw Lark HTTP call answers `{ code, msg, data }`.
+ * Checking only `code === 0` made every real run report "rejected" while the
+ * styling had in fact been applied (verified on a live doc: 39/41 cells were red
+ * while every sync printed the warning). A false alarm on every doc is worse than
+ * no warning at all — people stop reading it, and the day it really breaks nobody notices.
+ */
+export function pushBatchUpdate(
+  input: StyleDocInput,
+  edits: ElementEdit[],
+): { ok: boolean; error?: string } {
+  if (edits.length === 0) return { ok: true };
   const bin = input.larkBin ?? 'lark-cli';
   const timeoutMs = input.timeoutMs ?? 60_000;
   const body = JSON.stringify(buildBatchUpdate(edits));
@@ -289,9 +302,29 @@ export function pushBatchUpdate(input: StyleDocInput, edits: ElementEdit[]): boo
     ],
     { input: body, timeoutMs, env: input.env },
   );
-  if (!res.ok) return false;
+  if (!res.ok) return { ok: false, error: res.stderr?.trim() || `lark-cli exit ${res.code}` };
   const json = parseApiJson(res.stdout);
-  return json?.code === 0;
+  if (!json) return { ok: false, error: `unparsable response: ${res.stdout.slice(0, 160)}` };
+  return apiOk(json);
+}
+
+/**
+ * Did this response say "success"? Both envelopes, and **fail closed on neither**:
+ * a body carrying no verdict at all is not silently treated as success.
+ */
+export function apiOk(json: any): { ok: boolean; error?: string } {
+  if (typeof json?.code === 'number') {
+    return json.code === 0
+      ? { ok: true }
+      : { ok: false, error: `code ${json.code}: ${json.msg ?? ''}`.trim() };
+  }
+  if (typeof json?.ok === 'boolean') {
+    if (json.ok) return { ok: true };
+    const e = json.error;
+    const msg = typeof e === 'string' ? e : (e?.message ?? e?.msg ?? JSON.stringify(e ?? {}));
+    return { ok: false, error: String(msg).slice(0, 200) };
+  }
+  return { ok: false, error: 'response carries neither `code` nor `ok`' };
 }
 
 /**
@@ -312,9 +345,14 @@ export function styleDoc(input: StyleDocInput): StyleDocResult {
   const edits = collectEdits(idx, input.rules);
   if (edits.length === 0) return { ok: true, styled: 0 };
   try {
-    const ok = pushBatchUpdate(input, edits);
-    if (!ok) {
-      return { ok: false, styled: 0, warning: `batch_update rejected ${edits.length} edit(s)` };
+    const res = pushBatchUpdate(input, edits);
+    if (!res.ok) {
+      return {
+        ok: false,
+        styled: 0,
+        // 带上飞书的原话：没有它，「rejected 23 edit(s)」既看不出为什么，也没法判断是不是真的失败
+        warning: `batch_update rejected ${edits.length} edit(s): ${res.error ?? 'no reason given'}`,
+      };
     }
     return { ok: true, styled: edits.length };
   } catch (err) {

@@ -175,24 +175,55 @@ describe('block-style I/O (fake lark-cli)', () => {
     expect(items).toBeNull();
   });
 
-  it('pushBatchUpdate returns true on code 0', () => {
-    const ok = pushBatchUpdate(
+  const oneEdit = [{ blockId: 't6', content: '必填', style: { text_color: 1 } }];
+  const push = (stdout: string, exit = '0') =>
+    pushBatchUpdate(
       {
         documentId: 'doc1',
         larkBin: 'lark',
-        env: { PATH: pathWith(fakeDir), FAKE_LARK_STDOUT: '{"code":0,"data":{}}', FAKE_LARK_EXIT: '0' },
+        env: { PATH: pathWith(fakeDir), FAKE_LARK_STDOUT: stdout, FAKE_LARK_EXIT: exit },
       },
-      [{ blockId: 't6', content: '必填', style: { text_color: 1 } }],
+      oneEdit,
     );
-    expect(ok).toBe(true);
+
+  it('pushBatchUpdate accepts the raw API envelope (code 0)', () => {
+    expect(push('{"code":0,"data":{}}').ok).toBe(true);
   });
 
-  it('pushBatchUpdate is a no-op (true) for empty edits', () => {
-    const ok = pushBatchUpdate(
+  /*
+   * The shape that actually comes back from `lark-cli api`: { ok, identity, data, _notice }
+   * with NO top-level `code`. Checking only `code === 0` reported every live run as
+   * rejected while the styling had in fact been applied — a warning printed on every
+   * doc of every sync, which is how a real failure would later go unnoticed.
+   */
+  it('pushBatchUpdate accepts the lark-cli envelope (ok: true, no code)', () => {
+    expect(push('{"ok":true,"identity":"bot","data":{"document_revision_id":42}}').ok).toBe(true);
+  });
+
+  it('pushBatchUpdate reports the reason, both envelopes', () => {
+    expect(push('{"code":99991672,"msg":"Access denied"}')).toEqual({
+      ok: false,
+      error: 'code 99991672: Access denied',
+    });
+    expect(push('{"ok":false,"error":{"message":"block not found"}}')).toEqual({
+      ok: false,
+      error: 'block not found',
+    });
+  });
+
+  it('pushBatchUpdate fails closed when the body says neither', () => {
+    // 既没有 code 也没有 ok：当成失败而不是成功——「读不懂就当成了」是这类判定最常见的塌陷
+    const r = push('{"data":{}}');
+    expect(r.ok).toBe(false);
+    expect(r.error).toMatch(/neither/);
+  });
+
+  it('pushBatchUpdate is a no-op (ok) for empty edits', () => {
+    const r = pushBatchUpdate(
       { documentId: 'doc1', larkBin: 'lark', env: { PATH: pathWith(fakeDir) } },
       [],
     );
-    expect(ok).toBe(true);
+    expect(r.ok).toBe(true);
   });
 
   it('styleDoc: fetch → collect → update, returns styled count', () => {
