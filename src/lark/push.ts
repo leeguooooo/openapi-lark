@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { parsePushOutput } from './parse-output.js';
+import { retryTransient } from './transient.js';
 
 export type PushFailureReason =
   | 'timeout'
@@ -126,7 +127,11 @@ export function push(input: PushInput): PushResult {
     maxBuffer: 64 * 1024 * 1024, // 64MB stdout — needed for very large rendered docs
   };
 
-  const res = spawnSync(bin, args, spawnOpts);
+  // A full-content replace, so repeating it after a transient error is safe.
+  const res = retryTransient(
+    () => spawnSync(bin, args, spawnOpts),
+    (r) => (r.status === 0 ? null : `${r.stdout || ''}\n${r.stderr || ''}`),
+  );
 
   if (res.error && (res.error as NodeJS.ErrnoException).code === 'ENOENT') {
     return {
