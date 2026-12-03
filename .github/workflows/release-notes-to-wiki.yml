@@ -10,6 +10,8 @@
 
 name: Sync release notes to Lark wiki
 
+# Runners: the self-hosted `build` Mac by default; set the repository variable USE_HOSTED_RUNNERS=true
+# to go back to GitHub-hosted runners.
 on:
   release:
     types: [published, edited]
@@ -22,7 +24,7 @@ env:
 
 jobs:
   publish-release-notes:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.USE_HOSTED_RUNNERS == 'true' && 'ubuntu-latest' || fromJSON('["self-hosted","build"]') }}
     steps:
       - name: Install lark-cli
         run: npx @larksuite/cli@latest install
