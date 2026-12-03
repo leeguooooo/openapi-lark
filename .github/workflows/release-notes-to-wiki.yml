@@ -1,3 +1,4 @@
+# Forks (repository owner other than leeguooooo) always run on GitHub-hosted runners: the build Mac is not theirs.
 # Sync GitHub Release notes → 飞书 wiki 子文档
 #
 # Trigger: 每次 GitHub Release 发布 / 更新
@@ -24,7 +25,7 @@ env:
 
 jobs:
   publish-release-notes:
-    runs-on: ${{ vars.USE_HOSTED_RUNNERS == 'true' && 'ubuntu-latest' || fromJSON('["self-hosted","build"]') }}
+    runs-on: ${{ (vars.USE_HOSTED_RUNNERS == 'true' || github.repository_owner != 'leeguooooo') && 'ubuntu-latest' || fromJSON('["self-hosted","build"]') }}
     steps:
       - name: Install lark-cli
         run: npx @larksuite/cli@latest install
